@@ -302,30 +302,19 @@ func TestFinishUpload(t *testing.T) {
 	t.Run("CutOff", func(t *testing.T) {
 		var calls []string
 		server := metaServer(t, func(w http.ResponseWriter) {
-			if len(calls) < hashTries {
-				http.Error(w, `{"message":"timeout"}`, http.StatusGatewayTimeout)
-				return
-			}
-			_, _ = w.Write([]byte(`{"verified":true,"serverHash":"` + sum + `"}`))
+			http.Error(w, `{"message":"timeout"}`, http.StatusGatewayTimeout)
 		}, &calls)
 		defer server.Close()
 		o := &Object{fs: testFs(t, server)}
 		require.NoError(t, o.finishUpload(ctx, info(), src))
-		assert.Equal(t, sum, o.sha256)
-		assert.Len(t, calls, hashTries)
+		assert.Empty(t, o.sha256)
+		assert.Len(t, calls, 1)
 
 		// Hash doesn't ask again once the upload couldn't be hashed
-		calls = nil
-		server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			calls = append(calls, r.URL.Path)
-			http.Error(w, `{"message":"timeout"}`, http.StatusGatewayTimeout)
-		})
-		o = &Object{fs: testFs(t, server)}
-		require.NoError(t, o.finishUpload(ctx, info(), src))
 		h, err := o.Hash(ctx, hash.SHA256)
 		require.NoError(t, err)
 		assert.Empty(t, h)
-		assert.Len(t, calls, hashTries)
+		assert.Len(t, calls, 1)
 	})
 
 	t.Run("ForbiddenIsIgnored", func(t *testing.T) {

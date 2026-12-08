@@ -1516,7 +1516,7 @@ func (o *Object) Hash(ctx context.Context, t hash.Type) (string, error) {
 		return "", hash.ErrUnsupported
 	}
 	if o.sha256 == "" && o.id != "" && !o.noSHA256 {
-		sum, err := o.serverHash(ctx, noHash, 1)
+		sum, err := o.serverHash(ctx, noHash)
 		if err != nil {
 			// e.g. no permission to verify the file or it is too big
 			fs.Infof(o, "Drime couldn't compute the SHA-256: %v", err)
@@ -1538,42 +1538,25 @@ func (o *Object) Hash(ctx context.Context, t hash.Type) (string, error) {
 // FIXME use an API which computes and records the hash if Drime adds one
 const noHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
-// hashTries is how many times to ask Drime for the hash of a file after
-// uploading it.
-//
-// Drime replies only after reading the whole file and its gateway cuts
-// the request off after about two minutes, which abandons the hashing.
-// The first read after an upload is the slowest so it is worth asking
-// again, but very large files never finish.
-const hashTries = 3
-
 // serverHash makes Drime compare its stored data with sum and returns
 // the SHA-256 Drime computed, which it also records on the file.
 //
-// It asks up to tries times if the request is cut off.
-func (o *Object) serverHash(ctx context.Context, sum string, tries int) (string, error) {
+// Drime replies only after reading the whole file and its gateway cuts
+// the request off after about two minutes, so it isn't retried.
+func (o *Object) serverHash(ctx context.Context, sum string) (string, error) {
 	var resp api.VerifyIntegrityResponse
 	opts := rest.Opts{
 		Method: "POST",
 		Path:   "/file-entries/" + o.id + "/verify-integrity",
 	}
-	var err error
-	for try := 1; try <= tries; try++ {
-		retry := false
-		err = o.fs.pacer.CallNoRetry(func() (bool, error) {
-			res, err := o.fs.srv.CallJSON(ctx, &opts, &api.VerifyIntegrityRequest{SHA256: sum}, &resp)
-			retry, err = shouldRetry(ctx, res, err)
-			return false, err
-		})
-		if err == nil {
-			return strings.ToLower(resp.ServerHash), nil
-		}
-		if !retry {
-			break
-		}
-		fs.Debugf(o, "Hashing on Drime failed (try %d/%d): %v", try, tries, err)
+	err := o.fs.pacer.CallNoRetry(func() (bool, error) {
+		res, err := o.fs.srv.CallJSON(ctx, &opts, &api.VerifyIntegrityRequest{SHA256: sum}, &resp)
+		return shouldRetry(ctx, res, err)
+	})
+	if err != nil {
+		return "", err
 	}
-	return "", err
+	return strings.ToLower(resp.ServerHash), nil
 }
 
 // Size returns the size of an object in bytes
@@ -1791,7 +1774,7 @@ func (o *Object) finishUpload(ctx context.Context, info *api.Item, src fs.Object
 	if err != nil || sum == "" {
 		return nil
 	}
-	serverSum, err := o.serverHash(ctx, sum, hashTries)
+	serverSum, err := o.serverHash(ctx, sum)
 	o.noSHA256 = err != nil
 	if err != nil {
 		// e.g. the file is too big for Drime to hash
