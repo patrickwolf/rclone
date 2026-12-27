@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"testing"
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
+	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/fs/operations"
 	"github.com/rclone/rclone/fstest"
 	"github.com/rclone/rclone/fstest/fstests"
@@ -165,6 +167,81 @@ func (f *Fs) testSetModTimeKeepsHash(t *testing.T) {
 	_ = operations.Purge(ctx, f, dirName)
 }
 
+func (f *Fs) testOpenWriterAt(t *testing.T) {
+	openWriterAt := f.Features().OpenWriterAt
+	if openWriterAt == nil {
+		t.Skip("OpenWriterAt not supported")
+	}
+	if f.opt.MaxAge <= 0 {
+		t.Skip("hash cache is disabled")
+	}
+	ctx := context.Background()
+	const dirName = "writer_at_1"
+	const fileName = dirName + "/file_writer_at_1"
+	const content = "written content"
+	hashType := f.keepHashes.GetOne()
+	defer func() {
+		_ = operations.Purge(ctx, f, dirName)
+	}()
+
+	// a sticky hash matches any contents so must not survive the write
+	key := path.Join(f.Fs.Root(), fileName)
+	stale := operations.HashSums{hashType.String(): "stale"}
+	require.NoError(t, f.putRawHashes(ctx, key, anyFingerprint, stale))
+
+	w, err := openWriterAt(ctx, fileName, int64(len(content)))
+	require.NoError(t, err)
+	_, err = w.WriteAt([]byte(content), 0)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	// the hash is read from the base and then cached
+	o, err := f.NewObject(ctx, fileName)
+	require.NoError(t, err)
+	got, err := o.Hash(ctx, hashType)
+	require.NoError(t, err)
+	hasher, err := hash.NewMultiHasherTypes(hash.NewHashSet(hashType))
+	require.NoError(t, err)
+	_, err = hasher.Write([]byte(content))
+	require.NoError(t, err)
+	want, err := hasher.SumString(hashType, false)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	cached, err := f.getRawHash(ctx, hashType, fileName, anyFingerprint, fs.ModTimeNotSupported)
+	assert.NoError(t, err)
+	assert.Equal(t, want, cached)
+}
+
+// testMoveDropsStaleHash checks moving a file without cached hashes over
+// another one doesn't leave the hashes of the overwritten file behind
+func (f *Fs) testMoveDropsStaleHash(t *testing.T) {
+	if f.Features().Move == nil {
+		t.Skip("Move not supported")
+	}
+	if f.opt.MaxAge <= 0 {
+		t.Skip("hash cache is disabled")
+	}
+	ctx := context.Background()
+	const dirName = "move_stale_1"
+	const srcName = dirName + "/src"
+	const dstName = dirName + "/dst"
+	hashType := f.keepHashes.GetOne()
+	defer func() {
+		_ = operations.Purge(ctx, f, dirName)
+	}()
+
+	src := putFile(ctx, t, f, srcName, "new content")
+	require.NoError(t, f.pruneHash(srcName))
+	stale := operations.HashSums{hashType.String(): "stale"}
+	require.NoError(t, f.putRawHashes(ctx, path.Join(f.Fs.Root(), dstName), anyFingerprint, stale))
+
+	_, err := f.Move(ctx, src, dstName)
+	require.NoError(t, err)
+	got, err := f.getRawHash(ctx, hashType, dstName, anyFingerprint, fs.ModTimeNotSupported)
+	assert.Error(t, err)
+	assert.Empty(t, got)
+}
+
 // InternalTest dispatches all internal tests
 func (f *Fs) InternalTest(t *testing.T) {
 	if !kv.Supported() {
@@ -173,6 +250,8 @@ func (f *Fs) InternalTest(t *testing.T) {
 	t.Run("UploadFromCrypt", f.testUploadFromCrypt)
 	t.Run("UpdateStoresHash", f.testUpdateStoresHash)
 	t.Run("SetModTimeKeepsHash", f.testSetModTimeKeepsHash)
+	t.Run("OpenWriterAt", f.testOpenWriterAt)
+	t.Run("MoveDropsStaleHash", f.testMoveDropsStaleHash)
 }
 
 var _ fstests.InternalTester = (*Fs)(nil)

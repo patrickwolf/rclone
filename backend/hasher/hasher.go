@@ -186,6 +186,12 @@ func NewFs(ctx context.Context, fsname, rpath string, cmap configmap.Mapper) (fs
 	// Enable ListP always
 	f.features.ListP = f.ListP
 
+	// Random access writes can't be hashed on the fly, so only allow them
+	// if the base can calculate all the hashes from the file afterwards
+	if f.autoHashes.Count() > 0 {
+		f.features.OpenWriterAt = nil
+	}
+
 	cache.PinUntilFinalized(f.Fs, f)
 	return f, err
 }
@@ -322,6 +328,20 @@ func (f *Fs) PutUnchecked(ctx context.Context, in io.Reader, src fs.ObjectInfo, 
 		return f.wrapObject(oResult, err)
 	}
 	return nil, errors.New("PutUnchecked not supported")
+}
+
+// OpenWriterAt opens with a handle for random access writes
+//
+// Pass in the remote desired and the size if known.
+//
+// It truncates any existing object.
+func (f *Fs) OpenWriterAt(ctx context.Context, remote string, size int64) (fs.WriterAtCloser, error) {
+	do := f.Fs.Features().OpenWriterAt
+	if do == nil {
+		return nil, fs.ErrorNotImplemented
+	}
+	_ = f.pruneHash(remote)
+	return do(ctx, remote, size)
 }
 
 // pruneHash deletes hash for a path
@@ -589,6 +609,7 @@ var (
 	_ fs.Commander       = (*Fs)(nil)
 	_ fs.PutUncheckeder  = (*Fs)(nil)
 	_ fs.PutStreamer     = (*Fs)(nil)
+	_ fs.OpenWriterAter  = (*Fs)(nil)
 	_ fs.CleanUpper      = (*Fs)(nil)
 	_ fs.UnWrapper       = (*Fs)(nil)
 	_ fs.ListRer         = (*Fs)(nil)

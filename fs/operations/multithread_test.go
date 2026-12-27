@@ -121,7 +121,8 @@ func skipIfNotMultithread(ctx context.Context, t *testing.T, r *fstest.Run) int 
 	}
 
 	// Only support one hash for the local backend otherwise we end up spending a huge amount of CPU on hashing!
-	if r.Fremote.Features().IsLocal {
+	// Overlays may have read the supported hashes already so leave those alone.
+	if features.IsLocal && !features.Overlay {
 		oldHashes := hash.SupportOnly([]hash.Type{r.Fremote.Hashes().GetOne()})
 		t.Cleanup(func() {
 			_ = hash.SupportOnly(oldHashes)

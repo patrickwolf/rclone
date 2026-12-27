@@ -22,7 +22,6 @@ func TestIntegration(t *testing.T) {
 		RemoteName: *fstest.RemoteName,
 		NilObject:  (*hasher.Object)(nil),
 		UnimplementableFsMethods: []string{
-			"OpenWriterAt",
 			"OpenChunkWriter",
 		},
 		UnimplementableObjectMethods: []string{},

@@ -137,8 +137,12 @@ func (op *kvMove) Do(ctx context.Context, b kv.Bucket) error {
 func moveHash(b kv.Bucket, src, dst string) error {
 	data := b.Get([]byte(src))
 	err := b.Delete([]byte(src))
-	if err != nil || len(data) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(data) == 0 {
+		// Any record at dst describes the overwritten file
+		return b.Delete([]byte(dst))
 	}
 	return b.Put([]byte(dst), data)
 }

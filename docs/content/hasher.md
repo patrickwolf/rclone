@@ -361,6 +361,11 @@ The `rclone hashsum` (or `md5sum` or `sha1sum`) command will:
 - any time a hash is requested, follow the logic from 1-4 from `hashsum` above
 - whenever a file is uploaded or downloaded **in full**, capture the stream
   to calculate all supported hashes on the fly and update database
+- multi-thread copies to a hasher remote can't be hashed on the fly, so they are
+  only used if the base backend supports random access writes and can calculate
+  all the configured `hashes` from the file, like `local` and `sftp`; the hashes
+  are then cached the first time they are needed, normally by the check after
+  the copy
 - server-side `move`  will update keys of existing cache entries
 - `deletefile` will remove a single cache entry
 - `purge` will remove all cache entries under the purged path
