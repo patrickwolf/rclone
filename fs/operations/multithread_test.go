@@ -403,3 +403,44 @@ func TestMultithreadCopyWriterAtErrors(t *testing.T) {
 		}
 	}
 }
+
+// noMetadataObject is an overlay object whose base can't set metadata
+type noMetadataObject struct {
+	*mockobject.ContentMockObject
+	modTime time.Time
+}
+
+func (o *noMetadataObject) SetMetadata(ctx context.Context, metadata fs.Metadata) error {
+	return fs.ErrorNotImplemented
+}
+
+func (o *noMetadataObject) ModTime(ctx context.Context) time.Time {
+	return o.modTime
+}
+
+func (o *noMetadataObject) SetModTime(ctx context.Context, modTime time.Time) error {
+	o.modTime = modTime
+	return nil
+}
+
+func TestMultithreadCopySetMetadataNotImplemented(t *testing.T) {
+	ctx, ci := fs.AddConfig(context.Background())
+	ci.Metadata = true
+	content := []byte("0123456789abcdef")
+	f, err := mockfs.NewFs(ctx, "destination", "", nil)
+	require.NoError(t, err)
+	dst := &noMetadataObject{ContentMockObject: mockobject.New("file.txt").WithContent(content, mockobject.SeekModeNone)}
+	f.(*mockfs.Fs).AddObject(dst)
+	f.Features().OpenWriterAt = func(context.Context, string, int64) (fs.WriterAtCloser, error) {
+		return &errorWriterAtCloser{}, nil
+	}
+	src := &noMetadataObject{
+		ContentMockObject: mockobject.New("file.txt").WithContent(content, mockobject.SeekModeNone),
+		modTime:           fstest.Time("2001-02-03T04:05:06.499999999Z"),
+	}
+	tr := accounting.GlobalStats().NewTransfer(src, nil)
+	_, err = multiThreadCopy(ctx, f, src.Remote(), src, 1, tr)
+	tr.Done(ctx, err)
+	require.NoError(t, err)
+	assert.Equal(t, src.modTime, dst.modTime)
+}

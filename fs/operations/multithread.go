@@ -266,11 +266,16 @@ func multiThreadCopy(ctx context.Context, f fs.Fs, remote string, src fs.Object,
 					meta.Set("mtime", src.ModTime(ctx).Format(time.RFC3339Nano))
 				}
 				err = do.SetMetadata(ctx, meta)
-				if err != nil {
+				switch err {
+				case nil:
+					setModTime = false
+				case fs.ErrorNotImplemented:
+					ok = false
+				default:
 					return nil, fmt.Errorf("multi-thread copy: failed to set metadata: %w", err)
 				}
-				setModTime = false
-			} else {
+			}
+			if !ok {
 				fs.ErrorfCtx(ctx, obj, "multi-thread copy: can't set metadata as SetMetadata isn't implemented in: %v", f)
 			}
 		}
